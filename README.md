@@ -194,20 +194,97 @@ The workflow then built and deployed the app. Deployment Center shows the workfl
 
 **Environment variables** (Settings, then Environment variables):
 
+To find the web app address, I did this: Open the web app in the Azure portal and look at the Overview page for Domain. Because "Secure unique default hostname" was enabled when I created the app, the address will be longer than just the app name, it'll appear like this: 
+
+<img width="1079" height="285" alt="image" src="https://github.com/user-attachments/assets/38b7da2b-c472-462d-8b74-440d4834eeb8" />
+
+I copied it somewhere because it'll be useful later. 
+
+I also generated the secret token of the web app through device terminal using this bash command: openssl rand -hex 32. The result: 
+
+<img width="1090" height="318" alt="image" src="https://github.com/user-attachments/assets/47862853-cc93-4260-b245-8d4b65f723e9" />
+
+I added the environment variables of the web app using the steps below: 
+
+In the web app's left menu, go to Settings, then Environment variables.
+On the App settings tab, click + Add and enter:
+
+Name: SCIM_TOKEN
+Value: the string you just generated
+
+Click Apply.
+
+Click + Add again and enter:
+
+Name: DB_PATH
+Value: /home/acme.db
+
+Click Apply.
+
+Click Apply at the bottom of the page, then Confirm. The app restarts.
+
+The result:
+
+<img width="3378" height="733" alt="image" src="https://github.com/user-attachments/assets/340eccbf-2873-4b7a-997b-3090c1506d1c" />
+
+The SCM_DO_BUILD_DURING_DEPLOYMENT in the result image was added by the Deployment Center. It should be left alone.
+
+**Note:**
+
 | Name | Value | Purpose |
 |---|---|---|
 | `SCIM_TOKEN` | *(long random secret, not shown)* | Bearer token that Entra presents on every request |
 | `DB_PATH` | `/home/acme.db` | Stores the database in App Service's persistent `/home` storage |
 
-**Startup command** (Configuration, then Stack settings):
+The next step is to set up the startup command. Without this step, Azure won't know how to start the app. It'll show a default "waiting for your content" page. To set the startup command, I went to **Settings** > Configuration > Under the Stack settings tab, go to the startup command box and fill the following: 
 
 ```
 python -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
+Click Apply
+
+The result: 
+
+<img width="2243" height="1716" alt="image" src="https://github.com/user-attachments/assets/aa5a8f58-6c5f-41e5-9858-c409171a959a" />
+
 ![Environment variables (token value hidden)](screenshots/06-environment-variables.png)
 
 ### 3.4 Verify the deployment
+
+Now it's time to test the web app deployment. To test whether the app is running, I used this format: 
+
+<img width="843" height="162" alt="image" src="https://github.com/user-attachments/assets/513cb62c-67e8-4b76-a96d-9e508b1bf01d" />
+
+And I got this result: 
+
+<img width="3066" height="367" alt="image" src="https://github.com/user-attachments/assets/307ce761-fd73-48a1-98df-03ce012609ab" />
+
+The block of text starting with {"schemas": as shown in the image above shows the app is running fine. 
+
+I also ran a second test to check if the endpoint is open using this format: 
+
+<img width="799" height="164" alt="image" src="https://github.com/user-attachments/assets/a4662aaa-5e86-4a50-b208-ceb293637342" />
+
+The result showed in the image below suggest the endpoint is blocked: 
+
+<img width="2040" height="405" alt="image" src="https://github.com/user-attachments/assets/ac263877-7a98-4469-849d-83f6e1d2aa91" />
+
+The last test I ran checked whether the authentication and databases are working as they should. To do this, I pasted this command on my terminal: 
+
+<img width="1480" height="115" alt="image" src="https://github.com/user-attachments/assets/1774c54a-6a87-45c2-81e7-1c06742ef985" />
+
+This Powershell command also works for it: 
+
+```powershell
+$headers = @{ Authorization = "Bearer <SCIM_TOKEN>" }
+Invoke-RestMethod -Uri "https://<app-name>.azurewebsites.net/scim/v2/Users" -Headers $headers
+```
+And I got this result (see image below) suggesting my web app is live, the authentication is working because it accepted my SCIM token, and the database found no users after query, which is correct because no user has been provisioned on the Entra ID yet. 
+
+<img width="1750" height="176" alt="image" src="https://github.com/user-attachments/assets/a339e87a-12da-4f35-84cc-0e10c776e3c3" />
+
+Summary of the test results
 
 | Test | Expected result |
 |---|---|
@@ -215,43 +292,54 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 | `GET /scim/v2/Users` (no token) | `401 Invalid or missing bearer token` |
 | `GET /scim/v2/Users` (with token) | `200`, with `totalResults: 0` |
 
-```powershell
-$headers = @{ Authorization = "Bearer <SCIM_TOKEN>" }
-Invoke-RestMethod -Uri "https://<app-name>.azurewebsites.net/scim/v2/Users" -Headers $headers
-```
-
-![Unauthenticated request rejected](screenshots/07-unauthorized-401.png)
-![Authenticated request succeeds](screenshots/08-authorized-request.png)
 
 ---
 
 ## Part 4: Configuring provisioning in Entra ID
 
-### 4.1 Create the enterprise application
+### 4.1 I created 2 users (Buks & Naz) and 2 security groups (acme-admin & acme-users), with Buks assigned to acme-admins, while Naz was assigned to acme-users.  
 
-In the Entra admin center, I went to **Enterprise applications**, then **New application**, then **Create your own application**, and chose the non-gallery integration option. I named the app **Acme Portal**.
+### 4.2 Create the enterprise application
 
-![Acme Portal enterprise application](screenshots/09-enterprise-app.png)
+In the Entra admin center, I went to **Enterprise applications**, then **New application**, then **Create your own application**, and chose the non-gallery integration option. I named the app **Acme Portal**. Then I selected "Integrate any other application you don't find in the gallery (Non-gallery)" in the "What are you looking to do with your application?" section. After that I clicked on "create," and the image below is the overview page of the new app I created: 
 
-### 4.2 Connect provisioning
+<img width="2356" height="758" alt="image" src="https://github.com/user-attachments/assets/c5833aee-43f7-4549-a49e-944b54f94702" />
 
-On the **Provisioning** blade, I used these settings:
+### 4.3 Connect provisioning
+
+On the Acme Portal, I went to the Provisioning on the left menu > New Configuration and filled in the following parameters: 
+
 - **Provisioning mode:** Automatic
-- **Authentication:** Bearer token
+- **Authentication:** Bearer token (I clicked on the "Admin credentials" to get here)
 - **Tenant URL:** `https://<app-name>.azurewebsites.net/scim/v2`
 - **Secret token:** the value of `SCIM_TOKEN`
 
-Then I ran **Test Connection**.
+Then I ran **Test Connection**, and this is the result: 
 
-![Successful test connection](screenshots/10-test-connection.png)
+<img width="2854" height="1200" alt="image" src="https://github.com/user-attachments/assets/54622568-19e5-4b62-b1e3-4645e02ce844" />
 
-### 4.3 Attribute mappings
+Since the testing was successful, I proceeded to create it. 
 
-I reviewed the default **Provision Microsoft Entra ID Users** mappings and aligned them with the attribute contract: I removed attributes Acme Portal doesn't use, such as phone numbers and addresses, and kept `userName` as the matching attribute.
+### 4.4 Attribute mappings
 
-![User attribute mappings](screenshots/11-attribute-mappings.png)
+On the Acme portal page, I reviewed the mappings to ensure it aligns with one on my README file. And this is how I did it: 
 
-### 4.4 Scoping and assignment
+I went to Attribute mapping on the Acme portal and checked that userName comes from userPrincipalName and has matching precedence 1. That makes it the matching attribute.
+
+Then I deleted attributes that Acme portal won't use, such as phone numbers (all types), addresses (all types), preferredLanguage, and employeeNumber if it's listed. 
+
+I kept the following active: userName, externalId, displayName, title, emails[type eq "work"].value, name.givenName, name.familyName, and the enterprise extension department.
+Click Save.
+
+<img width="2342" height="1601" alt="image" src="https://github.com/user-attachments/assets/5ac094bf-2457-4166-88ae-9cca20e61935" />
+
+
+### 4.5 Scoping and assignment
+
+What I did here is to scope the users and groups under the Provisioning section. I went to "Users and groups" on the left menu of the Acme portal and added the two groups I created earlier. 
+
+<img width="2548" height="1307" alt="image" src="https://github.com/user-attachments/assets/ce8b9714-9c2f-4f8f-be92-d6c54d2e54e3" />
+
 
 - **Scope:** Sync only assigned users and groups
 - **Test users created:** <!-- TODO: list test users, e.g. Ada Admin, Sam Standard -->
@@ -264,6 +352,58 @@ I reviewed the default **Provision Microsoft Entra ID Users** mappings and align
 ## Part 5: Lifecycle testing
 
 I tested each scenario with **Provision on demand**, then verified it in three places: the Entra provisioning logs, the app's log stream, and `/app/access/{userName}`.
+
+This is how I did the testing. 
+
+step 1: wake up the web app by copying its url on a browser and leaving it connect/load. Then in a second browser tab, I opened the web app in Azure > Monitoring > Log stream and left it running to catch the logs of the web app I tested. Here's the result: 
+
+<img width="2739" height="1717" alt="image" src="https://github.com/user-attachments/assets/91836ff4-f343-41d2-9b04-251203b1d13d" />
+
+Step 2: Provision a user: In the "Provision on demand" section on the web app portal, I added acme-admins to the group and added a new member (Buks, in this case). Then I provisioned the user. 
+
+<img width="2849" height="1767" alt="image" src="https://github.com/user-attachments/assets/043ef312-f773-4b8d-8401-d4f179478c8f" />
+
+Once provisioned, the result will be revealed in stages like this: 
+
+<img width="2830" height="1558" alt="image" src="https://github.com/user-attachments/assets/ccdc8631-db80-4f7a-997d-25e8d01630de" />
+
+Click View details on the last stage to see the exact attributes Entra sent.
+
+The log stream also showed lines, such as the [SCIM] GET /scim/v2/Users?filter=..., [SCIM] POST /scim/v2/Users -> 201, and the full JSON body Entra sent, as shown below: 
+
+<img width="2208" height="1351" alt="image" src="https://github.com/user-attachments/assets/f1ddeb56-90f2-4a3a-9baa-0050b5d2c26f" />
+
+I also confirmed the user on the terminal using this bash script: 
+
+TOKEN='your-token'
+curl -H "Authorization: Bearer $TOKEN" https://acme-portal-scim-nate-fxg2hafucpgcgecr.westus3-01.azurewebsites.net/scim/v2/Users
+
+
+<img width="3371" height="148" alt="image" src="https://github.com/user-attachments/assets/a0e9422e-90ac-40c6-bd8c-35f7e5c4cea3" />
+
+As you can see, the terminal displayed the user's name, email, job title, and IT department. 
+
+I also checked for Buks access using the acme portal url for the user: https://acme-portal-scim-nate-fxg2hafucpgcgecr.westus3-01.azurewebsites.net/app/access/Buks@Phishbusters10.onmicrosoft.com 
+
+This was the result: 
+
+<img width="2161" height="255" alt="image" src="https://github.com/user-attachments/assets/31260bf2-f80d-43b6-bb7e-6dc6844e8c40" />
+
+I repeated the same provisioning on demand process for the second user, as shown below: 
+
+<img width="2118" height="1406" alt="image" src="https://github.com/user-attachments/assets/9170b830-b6fb-458e-9acc-4582661e12e7" />
+
+The terminal result showing both users: 
+
+<img width="3386" height="275" alt="image" src="https://github.com/user-attachments/assets/1cc0e851-68ce-4ea9-b3ad-eba294cdfa85" />
+
+The acme portal result: 
+
+<img width="2049" height="352" alt="image" src="https://github.com/user-attachments/assets/b1e08e64-ddd2-4c46-be21-4216c871e71f" />
+
+Then I turned on automatic provisioning. In the provisioning menu, I went to Provisioning status to turn it "on" and click "save."
+
+Entra runs an initial cycle. Because Buks and Naz already exist in the web app, Entra will match them by userName rather than creating duplicates. That's the matching attribute doing its job.
 
 | # | Scenario | Action in Entra | Request received | Result in Acme Portal | Status |
 |---|---|---|---|---|---|
